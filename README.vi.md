@@ -65,6 +65,7 @@ python install_antigravity.py --write
 * **Chống tràn ngữ cảnh thông minh** — tự động cắt output ở ngưỡng ~`50.000` ký tự (giữ phần đầu và cuối) nếu code vô tình in quá dài.
 * **Bảo vệ chống treo** — hỗ trợ `timeout` từ `1–600` giây (mặc định `60` giây), tự dừng tiến trình bị kẹt an toàn.
 * **Hỗ trợ sẵn UTF-8 trên Windows** — tự bật `PYTHONUTF8=1` để đọc/in tiếng Việt không lỗi font.
+* **Tự động lưu log mỗi lần chạy** — mỗi phiên của từng agent ghi đúng 1 file log (tên theo agent, vd `logs/YYYY-MM-DD/<agent>_<HHMMSS>_pid<PID>.log`), mọi lệnh `py_exec` được nối thêm vào đó (code + kết quả).
 * **Đa nền tảng** — tối ưu cho **Antigravity**, dùng được cả cho **Claude Code**, **Cursor** và mọi MCP client hỗ trợ stdio.
 
 ## 🧩 Thành phần trong gói
@@ -94,6 +95,9 @@ python install_antigravity.py --write --no-plugin
 ```bash
 python -u test_client.py
 ```
+
+### Nhật ký chạy (`CODE_MODE_LOG_DIR`)
+Mỗi phiên của một agent (một tiến trình server) ghi 1 file `logs/<YYYY-MM-DD>/<agent>_<HHMMSS>_pid<PID>.log`; mỗi lệnh `py_exec` được nối thêm vào file đó. Có thể đặt biến môi trường `CODE_MODE_LOG_DIR` để đổi thư mục lưu, hoặc đặt `off` để tắt ghi log ra đĩa.
 
 ### Cấu hình thủ công (Antigravity)
 Thêm vào `~/.gemini/config/mcp_config.json` (hoặc **Settings > MCP**):

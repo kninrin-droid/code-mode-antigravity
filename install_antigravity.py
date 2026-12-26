@@ -10,6 +10,7 @@ Usage:
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,16 @@ MCP_CANDIDATES = [
 ]
 
 PLUGIN_DIR = os.path.join(HOME, ".gemini", "config", "plugins", "code-mode")
+GEMINI_MD = os.path.join(HOME, ".gemini", "config", "GEMINI.md")
 BACKUP_DIR = os.path.join(HOME, ".gemini", "config", "backups")
+
+GEMINI_RULE_RE = re.compile(r"\n*<code_mode_rule>.*?</?code_mode_rule>\n*", re.S)
+GEMINI_RULE_BLOCK = (
+    "<code_mode_rule>\n"
+    "- Gom các thao tác đọc nhiều tệp, tìm kiếm, lọc dữ liệu, kiểm tra JSON/CSV hoặc các bước kiểm tra lặp đi lặp lại vào **một lần gọi `py_exec`** (truyền `cwd` ở lần gọi đầu tiên), thay vì gọi rời rạc nhiều lượt `read_file`/`run_command`.\n"
+    "- Dùng `py_exec` để đọc/lọc/kiểm tra/tính toán hàng loạt; sửa 1 file vẫn dùng `edit_file`, web dùng tool trình duyệt, lệnh CLI/server vẫn dùng `run_command`.\n"
+    "</code_mode_rule>"
+)
 
 ENTRY = {
     "command": PYTHON,
@@ -74,6 +84,44 @@ def install_plugin():
     print("Installed plugin:", PLUGIN_DIR)
 
 
+def install_gemini_rule():
+    os.makedirs(os.path.dirname(GEMINI_MD), exist_ok=True)
+    old = open(GEMINI_MD, "r", encoding="utf-8").read() if os.path.isfile(GEMINI_MD) else ""
+    if GEMINI_RULE_RE.search(old):
+        new = GEMINI_RULE_RE.sub("\n\n" + GEMINI_RULE_BLOCK + "\n", old, count=1).lstrip("\n")
+    else:
+        sep = "\n\n" if old.strip() else ""
+        new = old.rstrip() + sep + GEMINI_RULE_BLOCK + "\n"
+    if new == old:
+        print("GEMINI.md rule already up to date:", GEMINI_MD)
+        return
+    if os.path.isfile(GEMINI_MD):
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        backup = os.path.join(BACKUP_DIR, "GEMINI.md.bak-" + time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(GEMINI_MD, backup)
+        print("Backed up GEMINI.md:", backup)
+    with open(GEMINI_MD, "w", encoding="utf-8") as fh:
+        fh.write(new)
+    print("Updated GEMINI.md rule:", GEMINI_MD)
+
+
+def remove_gemini_rule():
+    if not os.path.isfile(GEMINI_MD):
+        return False
+    old = open(GEMINI_MD, "r", encoding="utf-8").read()
+    if not GEMINI_RULE_RE.search(old):
+        return False
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    backup = os.path.join(BACKUP_DIR, "GEMINI.md.uninstalled-" + time.strftime("%Y%m%d-%H%M%S"))
+    shutil.copy2(GEMINI_MD, backup)
+    new = GEMINI_RULE_RE.sub("\n\n", old).strip()
+    with open(GEMINI_MD, "w", encoding="utf-8") as fh:
+        fh.write((new + "\n") if new else "")
+    print("Removed <code_mode_rule> from:", GEMINI_MD)
+    print("Backup saved at:", backup)
+    return True
+
+
 def do_uninstall(no_plugin=False):
     removed_any = False
     found = [p for p in MCP_CANDIDATES if os.path.exists(p)]
@@ -104,6 +152,9 @@ def do_uninstall(no_plugin=False):
         shutil.rmtree(PLUGIN_DIR)
         print("Backed up and removed plugin:", PLUGIN_DIR)
         print("Backup saved at:", backup)
+        removed_any = True
+
+    if not no_plugin and remove_gemini_rule():
         removed_any = True
 
     if not removed_any:
@@ -152,6 +203,12 @@ def do_doctor():
     plugin_rules = os.path.join(PLUGIN_DIR, "rules", "AGENTS.md")
     check(os.path.isfile(plugin_rules), "Antigravity plugin rules", plugin_rules)
 
+    has_gemini_rule = (
+        os.path.isfile(GEMINI_MD)
+        and bool(GEMINI_RULE_RE.search(open(GEMINI_MD, "r", encoding="utf-8").read()))
+    )
+    check(has_gemini_rule, "Global GEMINI.md <code_mode_rule>", GEMINI_MD)
+
     # Live JSON-RPC smoke test against server.py
     live_ok = False
     live_detail = ""
@@ -181,11 +238,11 @@ def do_doctor():
             res = rpc(
                 2,
                 "tools/call",
-                {"name": "py_exec", "arguments": {"code": "print(len(find_files('*.py')), state().splitlines()[0])", "cwd": BASE}},
+                {"name": "py_exec", "arguments": {"code": "import os; print(os.path.basename(os.getcwd()))", "cwd": BASE}},
             )
             txt = res["result"]["content"][0]["text"]
             rpc(3, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
-            live_ok = not res["result"].get("isError") and "Session RAM" in txt
+            live_ok = not res["result"].get("isError") and os.path.basename(BASE) in txt
             live_detail = "v%s | %s" % (ver, txt.replace("\n", " "))
         finally:
             try:
@@ -196,7 +253,7 @@ def do_doctor():
     except Exception as exc:
         live_detail = str(exc)
 
-    check(live_ok, "Live MCP JSON-RPC + helpers check", live_detail)
+    check(live_ok, "Live MCP JSON-RPC check", live_detail)
     print("\nDoctor result:", "HEALTHY" if ok else "ISSUES FOUND")
     return 0 if ok else 1
 
@@ -268,6 +325,7 @@ def main():
 
     if not no_plugin:
         install_plugin()
+        install_gemini_rule()
 
     print("\nDone. Restart Antigravity to load the updated MCP tools and rules.")
     return 0

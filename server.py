@@ -4,7 +4,7 @@
 
 Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
-               Smart Overflow -> _last_out, built-in helpers: find_files/grep/read_json/tree/state)
+               Smart Overflow -> _last_out)
   - py_reset : reset one session or all sessions ('*')
 
 Protocol: MCP stdio, JSON-RPC 2.0 (one JSON message per line).
@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 WORKER_PATH = os.path.join(BASE, "worker.py")
@@ -172,6 +173,67 @@ class Worker:
 WORKERS = {}
 WORKERS_LOCK = threading.Lock()
 SEND_LOCK = threading.Lock()
+LOG_LOCK = threading.Lock()
+_LOG_SEQ = 0
+CLIENT_NAME = "unknown"
+STARTED = time.localtime()
+
+
+def _resolve_log_dir():
+    """Return portable log directory inside the repo, or None when CODE_MODE_LOG_DIR=off."""
+    env_dir = os.environ.get("CODE_MODE_LOG_DIR")
+    if env_dir is not None:
+        cleaned = env_dir.strip()
+        if cleaned.lower() in ("", "0", "off", "false", "none"):
+            return None
+        return os.path.abspath(cleaned)
+    return os.path.join(BASE, "logs")
+
+
+def _write_run_log(session, cwd, code, result, elapsed):
+    """Append each py_exec run to ONE log file per agent session (= one server process)."""
+    log_root = _resolve_log_dir()
+    if not log_root:
+        return
+    global _LOG_SEQ
+    now = time.localtime()
+    day_dir = os.path.join(log_root, time.strftime("%Y-%m-%d", STARTED))
+    with LOG_LOCK:
+        _LOG_SEQ += 1
+        seq = _LOG_SEQ
+    client = re.sub(r"[^A-Za-z0-9_-]+", "-", CLIENT_NAME).strip("-")[:32] or "unknown"
+    log_path = os.path.join(
+        day_dir, "%s_%s_pid%d.log" % (client, time.strftime("%H%M%S", STARTED), os.getpid())
+    )
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", now)
+    status = "OK" if result.get("ok") else "ERROR"
+    cwd_label = cwd or "(session default)"
+
+    log_lines = [
+        "=" * 70,
+        "#%d | %s | py-session=%s | %.3fs | %s" % (seq, stamp, session, elapsed, status),
+        "CWD: %s" % cwd_label,
+        "\n[CODE]\n" + code.rstrip(),
+    ]
+    if result.get("stdout"):
+        log_lines.append("\n[STDOUT]\n" + result["stdout"].rstrip())
+    if result.get("stderr"):
+        log_lines.append("\n[STDERR]\n" + result["stderr"].rstrip())
+    if result.get("has_value"):
+        log_lines.append("\n[VALUE]\n" + str(result.get("value")))
+    if result.get("error"):
+        log_lines.append("\n[ERROR]\n" + str(result.get("error")))
+
+    try:
+        os.makedirs(day_dir, exist_ok=True)
+        new = not os.path.exists(log_path)
+        with open(log_path, "a", encoding="utf-8", newline="\n") as fh:
+            if new:
+                fh.write("Agent: %s | started: %s | pid: %d\n" % (
+                    CLIENT_NAME, time.strftime("%Y-%m-%d %H:%M:%S", STARTED), os.getpid()))
+            fh.write("\n".join(log_lines) + "\n")
+    except OSError:
+        pass
 
 
 def get_worker(session):
@@ -199,8 +261,7 @@ TOOLS = [
         "name": "py_exec",
         "description": (
             "Run Python code in a PERSISTENT session that keeps variables, imports, and functions "
-            "between calls. Built-in helpers: find_files, grep, read_json, tree, state. "
-            "Long stdout is saved into _last_out automatically. Supports named parallel sessions."
+            "between calls. Long stdout is saved into _last_out automatically. Supports named parallel sessions."
         ),
         "inputSchema": {
             "type": "object",
@@ -286,7 +347,9 @@ def do_py_exec(args):
     if err:
         return text_result(err, True)
 
+    t0 = time.perf_counter()
     result = worker.call(code, timeout, cwd, max_chars=max_chars)
+    _write_run_log(session, cwd or worker.last_cwd, code, result, time.perf_counter() - t0)
     parts = []
     if result.get("stdout"):
         parts.append(result["stdout"].rstrip())
@@ -339,6 +402,10 @@ def handle_request(req):
 
     if method == "initialize":
         requested = params.get("protocolVersion") or DEFAULT_PROTOCOL
+        global CLIENT_NAME
+        info = params.get("clientInfo")
+        if isinstance(info, dict) and info.get("name"):
+            CLIENT_NAME = str(info["name"])
         return {
             "jsonrpc": "2.0",
             "id": req_id,
@@ -348,7 +415,6 @@ def handle_request(req):
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
                     "Code Mode v2: use py_exec to batch multi-file reads and analysis into one call. "
-                    "Built-in helpers: find_files, grep, read_json, tree, state. "
                     "Overflowing stdout is saved in _last_out. Use named sessions for parallel work."
                 ),
             },

@@ -65,6 +65,7 @@ python install_antigravity.py --write
 * **Context-safe output cap** — automatically truncates stdout around `50,000` characters (keeping head & tail) so accidental big prints never blow up your context window.
 * **Timeout guard** — configurable `1–600s` timeout (default `60s`) cleanly kills hung scripts.
 * **Windows UTF-8 ready** — enforces `PYTHONUTF8=1` and UTF-8 streams so non-ASCII text works cleanly.
+* **Automatic per-run logs** — one log file per agent session (named after the MCP client, e.g. `logs/YYYY-MM-DD/<agent>_<HHMMSS>_pid<PID>.log`), with every `py_exec` call appended (code + output) for easy auditing.
 * **Works everywhere** — built for **Antigravity**, also compatible with **Claude Code**, **Cursor**, and any stdio MCP client.
 
 ## 🧩 What's Included
@@ -94,6 +95,9 @@ python install_antigravity.py --write --no-plugin
 ```bash
 python -u test_client.py
 ```
+
+### Run logs (`CODE_MODE_LOG_DIR`)
+Each agent session (one server process) writes a single file `logs/<YYYY-MM-DD>/<agent>_<HHMMSS>_pid<PID>.log`; every `py_exec` call is appended to it. Set the `CODE_MODE_LOG_DIR` environment variable to customize the folder, or set it to `off` to disable file logging.
 
 ### Manual JSON (Antigravity)
 Add to `~/.gemini/config/mcp_config.json` (or **Settings > MCP**):

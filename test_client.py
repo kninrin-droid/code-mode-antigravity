@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -12,6 +13,13 @@ SERVER = os.path.join(BASE, "server.py")
 
 
 def main():
+    with tempfile.TemporaryDirectory() as tmp_log_dir:
+        _run_suite(tmp_log_dir)
+
+
+def _run_suite(tmp_log_dir):
+    env = os.environ.copy()
+    env["CODE_MODE_LOG_DIR"] = tmp_log_dir
     proc = subprocess.Popen(
         [sys.executable, "-u", SERVER],
         stdin=subprocess.PIPE,
@@ -19,6 +27,7 @@ def main():
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
+        env=env,
     )
 
     def send_raw(req_id, method, params=None):
@@ -61,32 +70,16 @@ def main():
     r_val = rpc(5, "tools/call", {"name": "py_exec", "arguments": {"code": "x + 1"}})
     assert r_val["result"]["isError"] is False and "[value] 42" in r_val["result"]["content"][0]["text"], r_val
 
-    # 3. Built-in helpers: find_files, grep, read_json, tree, state
-    r_help = rpc(
+    # 3. Built-in helpers are not preloaded
+    r_nohelp = rpc(
         6,
         "tools/call",
         {
             "name": "py_exec",
-            "arguments": {
-                "code": (
-                    "py_files = find_files('*.py')\n"
-                    "hits = grep('SERVER_VERSION', glob='server.py')\n"
-                    "pj = read_json('plugin/plugin.json')\n"
-                    "tr = tree('.', max_depth=2)\n"
-                    "st = state()\n"
-                    "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('2.0.0' in h[2] for h in hits), hits\n"
-                    "assert isinstance(pj, dict) and 'name' in pj, pj\n"
-                    "assert 'plugin/' in tr, tr\n"
-                    "assert 'Session RAM:' in st and 'py_files' in st, st\n"
-                    "print('HELPERS_OK', len(py_files), len(hits))"
-                )
-            },
+            "arguments": {"code": "print([n for n in ('find_files', 'grep', 'read_json', 'tree', 'state') if n in globals()])"},
         },
     )
-    t_help = r_help["result"]["content"][0]["text"]
-    print("helpers:", t_help)
-    assert r_help["result"]["isError"] is False and "HELPERS_OK" in t_help, t_help
+    assert r_nohelp["result"]["isError"] is False and r_nohelp["result"]["content"][0]["text"] == "[]", r_nohelp
 
     # 4. Smart Overflow -> saved in _last_out
     r_ov = rpc(
@@ -169,6 +162,19 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
+
+    # 9. Verify ONE log file per agent session, named after clientInfo, with all runs appended
+    day_dirs = [os.path.join(tmp_log_dir, d) for d in os.listdir(tmp_log_dir)]
+    assert len(day_dirs) == 1 and os.path.isdir(day_dirs[0]), day_dirs
+    logged_files = sorted(os.listdir(day_dirs[0]))
+    assert len(logged_files) == 1 and logged_files[0].startswith("test_"), logged_files
+    with open(os.path.join(day_dirs[0], logged_files[0]), "r", encoding="utf-8") as fh:
+        log_txt = fh.read()
+    assert log_txt.startswith("Agent: test |"), log_txt[:80]
+    assert log_txt.count("py-session=") >= 10, log_txt.count("py-session=")
+    assert "x = 41" in log_txt and "| OK" in log_txt and "[STDOUT]" in log_txt, log_txt
+    print("session log verified:", logged_files[0], log_txt.count("py-session="), "runs")
+
     print("ALL V2 CHECKS PASSED")
 
 

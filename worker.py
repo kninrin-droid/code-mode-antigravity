@@ -6,16 +6,13 @@ Features:
   - Preserves variables, imports, and functions across calls
   - Hides redundant [value] None outputs
   - Smart Overflow: saves long stdout into `_last_out` and returns head+tail preview
-  - Built-in zero-dependency helpers: find_files, grep, read_json, tree, state
   - Bounded linecache so long sessions do not leak memory
 """
 import ast
-import fnmatch
 import io
 import json
 import linecache
 import os
-import re
 import sys
 import traceback
 
@@ -25,154 +22,8 @@ sys.stdin.reconfigure(encoding="utf-8")
 DEFAULT_MAX_CHARS = 12000
 HARD_MAX_CHARS = 50000
 MAX_LINECACHE_ENTRIES = 50
-SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".tox",
-    "dist",
-    "build",
-}
-
-
-def find_files(pattern="*", root=".", limit=200):
-    """Find files matching glob pattern under root, skipping common noise dirs."""
-    matches = []
-    root_abs = os.path.abspath(root)
-    for dirpath, dirnames, filenames in os.walk(root_abs):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            rel = os.path.relpath(os.path.join(dirpath, name), root_abs)
-            rel_posix = rel.replace("\\", "/")
-            if fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(rel_posix, pattern):
-                matches.append(rel_posix)
-                if limit and len(matches) >= limit:
-                    return matches
-    return matches
-
-
-def grep(pattern, root=".", glob="*", ignore_case=True, limit=100, max_file_bytes=2 * 1024 * 1024):
-    """Search regex pattern across text files. Returns list of (path, line_no, text)."""
-    flags = re.IGNORECASE if ignore_case else 0
-    rx = re.compile(pattern, flags)
-    hits = []
-    root_abs = os.path.abspath(root)
-    for rel in find_files(glob, root_abs, limit=0):
-        full = os.path.join(root_abs, rel)
-        try:
-            if os.path.getsize(full) > max_file_bytes:
-                continue
-            with open(full, "rb") as fh:
-                raw = fh.read()
-            if b"\x00" in raw[:4096]:
-                continue
-            text = raw.decode("utf-8", errors="replace")
-        except OSError:
-            continue
-        for idx, line in enumerate(text.splitlines(), 1):
-            if rx.search(line):
-                hits.append((rel, idx, line.strip()[:200]))
-                if limit and len(hits) >= limit:
-                    return hits
-    return hits
-
-
-def read_json(path):
-    """Read and parse a UTF-8 JSON file."""
-    with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
-
-
-def tree(root=".", max_depth=3, limit=200):
-    """Return a compact directory tree string, skipping common noise dirs."""
-    root_abs = os.path.abspath(root)
-    lines = [os.path.basename(root_abs) or root_abs]
-    truncated = False
-
-    def walk(cur, prefix, depth):
-        nonlocal truncated
-        if depth > max_depth or truncated:
-            return
-        try:
-            entries = sorted(os.listdir(cur), key=lambda n: (not os.path.isdir(os.path.join(cur, n)), n.lower()))
-        except OSError:
-            return
-        entries = [e for e in entries if e not in SKIP_DIRS]
-        for idx, name in enumerate(entries):
-            if len(lines) >= limit:
-                truncated = True
-                return
-            full = os.path.join(cur, name)
-            is_dir = os.path.isdir(full)
-            connector = "+-- " if idx == len(entries) - 1 else "|-- "
-            lines.append(prefix + connector + name + ("/" if is_dir else ""))
-            if is_dir and depth < max_depth:
-                ext = "    " if idx == len(entries) - 1 else "|   "
-                walk(full, prefix + ext, depth + 1)
-
-    walk(root_abs, "", 1)
-    if truncated:
-        lines.append("... (limit=%d reached)" % limit)
-    return "\n".join(lines)
-
-
-def _approx_size(obj, depth=0):
-    """Shallow-bounded memory estimate in bytes without external deps."""
-    size = sys.getsizeof(obj)
-    if depth >= 2:
-        return size
-    if isinstance(obj, dict):
-        for k, v in list(obj.items())[:200]:
-            size += _approx_size(k, depth + 1) + _approx_size(v, depth + 1)
-    elif isinstance(obj, (list, tuple, set)):
-        sample = list(obj)[:200]
-        if sample:
-            avg = sum(_approx_size(x, depth + 1) for x in sample) / len(sample)
-            size += int(avg * len(obj))
-    return size
-
-
-def _fmt_bytes(n):
-    if n < 1024:
-        return "%d B" % n
-    if n < 1024 * 1024:
-        return "%.1f KB" % (n / 1024.0)
-    return "%.2f MB" % (n / (1024.0 * 1024.0))
-
-
-def state():
-    """Return a summary of user variables kept in RAM and estimated size."""
-    rows = []
-    total = 0
-    for k, v in sorted(STATE.items()):
-        if k.startswith("__") or k in _BUILTIN_NAMES:
-            continue
-        sz = _approx_size(v)
-        total += sz
-        rows.append((k, type(v).__name__, _fmt_bytes(sz)))
-    if not rows:
-        return "Session RAM: empty (0 user variables)."
-    lines = ["Session RAM: %d var(s), ~%s total" % (len(rows), _fmt_bytes(total))]
-    for name, tname, sz_str in rows:
-        lines.append("  - %s (%s): ~%s" % (name, tname, sz_str))
-    return "\n".join(lines)
-
-
-_HELPERS = {
-    "find_files": find_files,
-    "grep": grep,
-    "read_json": read_json,
-    "tree": tree,
-    "state": state,
-}
-_BUILTIN_NAMES = set(_HELPERS.keys())
 
 STATE = {"__name__": "__main__"}
-STATE.update(_HELPERS)
 _EXEC_SEQ = 0
 _CACHE_KEYS = []
 
