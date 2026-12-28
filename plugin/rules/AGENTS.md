@@ -1,8 +1,8 @@
 # Code Mode (`py_exec`)
-ƯU TIÊN TỐI ƯU TOKEN & LƯỢT GỌI MODEL (`py_exec` / `code-mode`):
-- Gom các thao tác đọc nhiều tệp, tìm kiếm, lọc dữ liệu, kiểm tra JSON/CSV hoặc các bước kiểm tra lặp đi lặp lại vào **một lần gọi `py_exec`** (truyền `cwd` ở lần gọi đầu tiên), thay vì gọi rời rạc nhiều lượt `read_file`/`run_command`.
-- Chỉ dùng `py_exec` để đọc/lọc/kiểm tra/tính toán hàng loạt; sửa 1 file vẫn dùng `edit_file`, web dùng tool trình duyệt, lệnh CLI/server vẫn dùng `run_command`.
-- Batch multi-file reads, filtering, JSON/CSV inspection, or repetitive checks into **one `py_exec` call** (pass `cwd` on the first call).
-- Only `print()` summaries or key lines. If stdout exceeds `max_chars` (default 12,000), the full output is saved in `_last_out` — filter `_last_out` in the next call instead of re-running heavy work.
-- Reuse variables across calls; pass `session="<name>"` to isolate parallel work; call `py_reset` (or `session="*"`) when switching tasks or clearing heavy RAM.
-- Keep using dedicated tools for single-file edits (`edit_file`), browser work, or long-running shell commands (`run_command`).
+
+PRIORITIZE TOKEN EFFICIENCY & BATCHING (`py_exec`):
+- Batch multi-file reads, searches, filtering, JSON/CSV/SQLite inspection, and repetitive checks into **one `py_exec` call** (pass `cwd` on the first call) instead of scattered `read_file` / `run_command` calls.
+- Print only concise summaries or key lines. If stdout exceeds `max_chars` (default 6,000), full output is saved in `_last_out` and auto-indexed in SQLite FTS5 — use `print(kb_search("..."))` or filter `_last_out` instead of re-running heavy work.
+- For large logs, long docs, or web pages, call `kb_index_file(path)` / `kb_fetch(url)` then `print(kb_search("..."))` to retrieve only top relevant chunks. Use `kb_stats()` to check indexing and overflow savings.
+- Reuse variables across calls; use `session="<name>"` to isolate parallel work; call `py_reset` (or `session="*"`) when switching tasks or freeing RAM.
+- Keep dedicated tools for single-file edits (`edit_file`), browser work, and long-running CLI/server commands (`run_command`).

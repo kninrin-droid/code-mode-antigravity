@@ -1,11 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for Code Mode Antigravity v2 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for Code Mode Antigravity v2.1 over MCP stdio JSON-RPC."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -49,7 +51,7 @@ def _run_suite(tmp_log_dir):
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "2.0.0", init
+    assert init["result"]["serverInfo"]["version"] == "2.1.0", init
 
     tools = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
     print("tools:", tools)
@@ -109,6 +111,84 @@ def _run_suite(tmp_log_dir):
     t_ov2 = r_ov2["result"]["content"][0]["text"]
     print("_last_out filter:", t_ov2)
     assert "600 L0300_" in t_ov2, t_ov2
+
+    # 4b. Auto-indexed _last_out searchable via SQLite FTS5
+    r_fts_ov = rpc(
+        801,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {"code": "print(kb_search('L0300_', source='_last_out', top=2))"},
+        },
+    )
+    t_fts_ov = r_fts_ov["result"]["content"][0]["text"]
+    assert r_fts_ov["result"]["isError"] is False and "_last_out" in t_fts_ov and "L0300_" in t_fts_ov, t_fts_ov
+
+    # 4c. kb_index_file + punctuation-safe FTS5 query
+    r_idx = rpc(
+        802,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": (
+                    "info = kb_index_file('README.vi.md')\n"
+                    "print('INDEXED:', info['chunks'], info['lines'])\n"
+                    "print(kb_search('SQLite-FTS5: kb_search/BM25', source='README.vi.md', top=2))"
+                )
+            },
+        },
+    )
+    t_idx = r_idx["result"]["content"][0]["text"]
+    print("kb_index_file:", t_idx.splitlines()[0])
+    assert r_idx["result"]["isError"] is False and "INDEXED:" in t_idx and "FTS5" in t_idx, t_idx
+
+    # 4d. kb_fetch against local offline HTTP server (strips <script>, extracts headings)
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = (
+                "<html><head><title>Doc</title><script>var BAD_SCRIPT=1;</script></head>"
+                "<body><h1>Proxy Guide</h1><p>Intro text.</p>"
+                "<h2>Fix Git Clone</h2><p>Use local proxy port 7890 for git clone.</p></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = httpd.server_address[1]
+    srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    srv_thread.start()
+    try:
+        r_fetch = rpc(
+            803,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "code": (
+                        f"f = kb_fetch('http://127.0.0.1:{port}/guide')\n"
+                        "print('HEADINGS:', f['headings'])\n"
+                        "print('SEARCH:', kb_search('proxy 7890', source=f['source']))\n"
+                        "print('STATS:', kb_stats())"
+                    )
+                },
+            },
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    t_fetch = r_fetch["result"]["content"][0]["text"]
+    print("kb_fetch:", t_fetch.splitlines()[0])
+    assert r_fetch["result"]["isError"] is False, t_fetch
+    assert "# Proxy Guide" in t_fetch and "## Fix Git Clone" in t_fetch, t_fetch
+    assert "7890" in t_fetch and "BAD_SCRIPT" not in t_fetch, t_fetch
+    assert "'fts5': True" in t_fetch and "'saved_pct':" in t_fetch, t_fetch
 
     # 5. Parallel named sessions + isolation
     t0 = time.perf_counter()
@@ -173,9 +253,10 @@ def _run_suite(tmp_log_dir):
     assert log_txt.startswith("Agent: test |"), log_txt[:80]
     assert log_txt.count("py-session=") >= 10, log_txt.count("py-session=")
     assert "x = 41" in log_txt and "| OK" in log_txt and "[STDOUT]" in log_txt, log_txt
+    assert "overflow:" in log_txt and "saved " in log_txt, log_txt
     print("session log verified:", logged_files[0], log_txt.count("py-session="), "runs")
 
-    print("ALL V2 CHECKS PASSED")
+    print("ALL V2.1 CHECKS PASSED")
 
 
 if __name__ == "__main__":

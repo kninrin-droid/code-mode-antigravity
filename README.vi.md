@@ -62,10 +62,11 @@ python install_antigravity.py --write
 
 * **Không cần cài thư viện ngoài** — chỉ dùng thư viện chuẩn có sẵn của Python.
 * **Giữ trạng thái xuyên suốt phiên** — biến, module đã `import`, hàm tự định nghĩa và thư mục làm việc (`cwd`) được giữ nguyên giữa các lần gọi.
-* **Chống tràn ngữ cảnh thông minh** — tự động cắt output ở ngưỡng ~`50.000` ký tự (giữ phần đầu và cuối) nếu code vô tình in quá dài.
+* **Chống tràn ngữ cảnh + FTS5 tích hợp sẵn** — tự cắt output vượt ngưỡng mặc định `6.000` ký tự (giữ đầu+đuôi), lưu toàn bộ vào `_last_out` và **tự nạp vào SQLite FTS5** (xếp hạng BM25) để tìm lại ngay bằng `kb_search("...")`.
+* **Đọc file lớn & trang tài liệu không phình chat** — có sẵn hàm `kb_index_file(path)`, `kb_fetch(url)` (lột HTML rác, trả mục lục), `kb_search(query)` và `kb_stats()` ngay trong phiên Python mà không tăng thêm tool MCP.
 * **Bảo vệ chống treo** — hỗ trợ `timeout` từ `1–600` giây (mặc định `60` giây), tự dừng tiến trình bị kẹt an toàn.
 * **Hỗ trợ sẵn UTF-8 trên Windows** — tự bật `PYTHONUTF8=1` để đọc/in tiếng Việt không lỗi font.
-* **Tự động lưu log mỗi lần chạy** — mỗi phiên của từng agent ghi đúng 1 file log (tên theo agent, vd `logs/YYYY-MM-DD/<agent>_<HHMMSS>_pid<PID>.log`), mọi lệnh `py_exec` được nối thêm vào đó (code + kết quả).
+* **Tự động lưu log & đo tỷ lệ tiết kiệm** — mỗi phiên ghi 1 file `logs/YYYY-MM-DD/<agent>_<HHMMSS>_pid<PID>.log` kèm tỷ lệ nén `overflow: raw->sent (saved X%)`.
 * **Đa nền tảng** — tối ưu cho **Antigravity**, dùng được cả cho **Claude Code**, **Cursor** và mọi MCP client hỗ trợ stdio.
 
 ## 🧩 Thành phần trong gói

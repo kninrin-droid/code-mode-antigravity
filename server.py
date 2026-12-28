@@ -22,11 +22,11 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 WORKER_PATH = os.path.join(BASE, "worker.py")
 PYTHON = sys.executable
 MAX_CHARS = 50000
-DEFAULT_MAX_CHARS = 12000
+DEFAULT_MAX_CHARS = 6000
 MAX_SESSIONS = 8
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "code-mode-antigravity"
-SERVER_VERSION = "2.0.0"
+SERVER_VERSION = "2.1.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -209,9 +209,16 @@ def _write_run_log(session, cwd, code, result, elapsed):
     status = "OK" if result.get("ok") else "ERROR"
     cwd_label = cwd or "(session default)"
 
+    raw_chars = int(result.get("raw_stdout_chars") or 0)
+    sent_chars = int(result.get("sent_stdout_chars") or 0)
+    savings = ""
+    if raw_chars > sent_chars and raw_chars > 0:
+        pct = (1.0 - sent_chars / raw_chars) * 100.0
+        savings = " | overflow: %d->%d chars (saved %.1f%%)" % (raw_chars, sent_chars, pct)
+
     log_lines = [
         "=" * 70,
-        "#%d | %s | py-session=%s | %.3fs | %s" % (seq, stamp, session, elapsed, status),
+        "#%d | %s | py-session=%s | %.3fs | %s%s" % (seq, stamp, session, elapsed, status, savings),
         "CWD: %s" % cwd_label,
         "\n[CODE]\n" + code.rstrip(),
     ]
@@ -260,8 +267,9 @@ TOOLS = [
     {
         "name": "py_exec",
         "description": (
-            "Run Python code in a PERSISTENT session that keeps variables, imports, and functions "
-            "between calls. Long stdout is saved into _last_out automatically. Supports named parallel sessions."
+            "Run Python code in a PERSISTENT session keeping variables, imports, and functions across calls. "
+            "Overflowing stdout is saved in _last_out and auto-indexed in SQLite FTS5. "
+            "Preloaded helpers: kb_index, kb_index_file, kb_fetch, kb_search, kb_stats. Supports named parallel sessions."
         ),
         "inputSchema": {
             "type": "object",
@@ -278,7 +286,7 @@ TOOLS = [
                 },
                 "max_chars": {
                     "type": "integer",
-                    "description": "Smart Overflow stdout limit (500-50000, default 12000; full output saved in _last_out).",
+                    "description": "Smart Overflow stdout limit (500-50000, default 6000; full output saved in _last_out & FTS5).",
                     "default": DEFAULT_MAX_CHARS,
                 },
                 "timeout": {
@@ -414,8 +422,8 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Code Mode v2: use py_exec to batch multi-file reads and analysis into one call. "
-                    "Overflowing stdout is saved in _last_out. Use named sessions for parallel work."
+                    "Code Mode v2.1: use py_exec to batch multi-file reads and analysis into one call. "
+                    "Overflowing stdout is saved in _last_out & FTS5; use kb_index_file/kb_fetch/kb_search for large logs or web docs."
                 ),
             },
         }
